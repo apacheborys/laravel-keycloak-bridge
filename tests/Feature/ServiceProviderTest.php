@@ -1,0 +1,137 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Apacheborys\LaravelKeycloakBridge\Tests\Feature;
+
+use Apacheborys\KeycloakBridgeCore\Events\EventsCatchUp;
+use Apacheborys\KeycloakPhpClient\Http\KeycloakHttpClientInterface;
+use Apacheborys\KeycloakPhpClient\Mapper\LocalKeycloakUserBridgeMapperInterface;
+use Apacheborys\KeycloakPhpClient\Service\KeycloakJwtAcceptanceServiceInterface;
+use Apacheborys\KeycloakPhpClient\Service\KeycloakRealmServiceInterface;
+use Apacheborys\KeycloakPhpClient\Service\KeycloakServiceInterface;
+use Apacheborys\KeycloakPhpClient\Service\KeycloakUserIdentifierAttributeServiceInterface;
+use Apacheborys\KeycloakPhpClient\Service\KeycloakUserManagementServiceInterface;
+use Apacheborys\LaravelKeycloakBridge\KeycloakCache;
+use Apacheborys\LaravelKeycloakBridge\KeycloakServiceProvider;
+use Apacheborys\LaravelKeycloakBridge\Tests\Fixtures\User;
+use Apacheborys\LaravelKeycloakBridge\Tests\TestCase;
+use Illuminate\Auth\AuthManager;
+use Illuminate\Contracts\Config\Repository;
+use Illuminate\Routing\RouteCollection;
+use Illuminate\Routing\Router;
+use InvalidArgumentException;
+use LogicException;
+use Psr\Http\Client\ClientInterface;
+use Psr\Http\Message\RequestFactoryInterface;
+use stdClass;
+
+/**
+ * The container wiring of KeycloakServiceProvider (TDD-005 §4.5).
+ */
+final class ServiceProviderTest extends TestCase
+{
+    public function testTheClientInterfacesAreOneService(): void
+    {
+        $service = $this->app?->make(KeycloakServiceInterface::class);
+
+        foreach ([
+            KeycloakUserManagementServiceInterface::class,
+            KeycloakUserIdentifierAttributeServiceInterface::class,
+            KeycloakJwtAcceptanceServiceInterface::class,
+            KeycloakRealmServiceInterface::class,
+        ] as $interface) {
+            self::assertSame($service, $this->app?->make($interface), $interface);
+        }
+    }
+
+    public function testBuildsItsOwnHttpClientWhenTheApplicationHasNone(): void
+    {
+        $this->app?->offsetUnset(ClientInterface::class);
+
+        $client = $this->app?->make(KeycloakHttpClientInterface::class);
+
+        self::assertInstanceOf(KeycloakHttpClientInterface::class, $client);
+    }
+
+    public function testRefusesAFactoryBindingOfTheWrongType(): void
+    {
+        $this->app?->instance(RequestFactoryInterface::class, new stdClass());
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('The container binds ' . RequestFactoryInterface::class . ' to a stdClass.');
+
+        $this->app?->make(KeycloakHttpClientInterface::class);
+    }
+
+    public function testWrapsACustomMapper(): void
+    {
+        $this->app?->instance('test.mapper', self::createStub(LocalKeycloakUserBridgeMapperInterface::class));
+        $this->app?->make(Repository::class)->set('keycloak.user_entities', [
+            User::class => ['realm' => 'users', 'mapper' => 'test.mapper'],
+        ]);
+
+        self::assertInstanceOf(KeycloakServiceInterface::class, $this->app?->make(KeycloakServiceInterface::class));
+    }
+
+    public function testRefusesAMapperOfTheWrongType(): void
+    {
+        $this->app?->instance('test.mapper', new stdClass());
+        $this->app?->make(Repository::class)->set('keycloak.user_entities', [
+            User::class => ['realm' => 'users', 'mapper' => 'test.mapper'],
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The mapper "test.mapper" does not implement');
+
+        $this->app?->make(KeycloakServiceInterface::class);
+    }
+
+    public function testTheCatchUpNeedsToBeEnabled(): void
+    {
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('keycloak.events.catch_up.enabled is false');
+
+        $this->app?->make(EventsCatchUp::class);
+    }
+
+    public function testTheEventsRouteIsOffByDefault(): void
+    {
+        $this->postJson('/keycloak/events', [])->assertNotFound();
+    }
+
+    public function testTheEventsRouteTakesTheConfiguredPath(): void
+    {
+        $this->app?->make(Repository::class)->set('keycloak.events.enabled', true);
+        $this->app?->make(Repository::class)->set('keycloak.events.path', '/hooks/keycloak');
+        $app = $this->app;
+        self::assertNotNull($app);
+        $router = $app->make(Router::class);
+        $router->setRoutes(new RouteCollection());
+        new KeycloakServiceProvider($app)->boot($router, $app->make(AuthManager::class));
+
+        $routes = $router->getRoutes();
+        $routes->refreshNameLookups();
+
+        self::assertSame('hooks/keycloak', $routes->getByName('keycloak.events')?->uri());
+    }
+
+    public function testUsesTheConfiguredCacheStore(): void
+    {
+        $this->app?->make(Repository::class)->set('keycloak.cache_store', 'file');
+        $cache = $this->app?->make(KeycloakCache::class);
+
+        self::assertInstanceOf(KeycloakCache::class, $cache);
+        self::assertSame('file', $cache->storeName());
+        self::assertTrue($cache->isShared());
+    }
+
+    public function testTheDefaultArrayStoreIsNotShared(): void
+    {
+        $cache = $this->app?->make(KeycloakCache::class);
+
+        self::assertInstanceOf(KeycloakCache::class, $cache);
+        self::assertSame('array', $cache->storeName());
+        self::assertFalse($cache->isShared());
+    }
+}
