@@ -5,6 +5,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- Installs in a new Laravel 13 application. The skeleton locks Guzzle 8 and guzzlehttp/psr7 3, but 0.1.0 required
+  Guzzle ^7.9 and psr7 ^2.7, so `composer require` failed. Both majors are now accepted.
+
 ## [0.1.0] - 2026-12-29
 
 ### Added
