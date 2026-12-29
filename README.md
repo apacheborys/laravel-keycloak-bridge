@@ -16,7 +16,7 @@ in the demo stand, [keycloak-cluster](https://github.com/apacheborys/keycloak-cl
 
 ## Status
 
-Version 0.1.0 is in development; there is no release yet. The package is not on Packagist.
+Version 0.1.0 is the first release. The package is not on Packagist: install it from GitHub, as below.
 
 ## Quickstart
 
