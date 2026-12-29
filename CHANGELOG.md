@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-29
+
+### Fixed
+
+- Installs in a new Laravel 13 application. The skeleton locks Guzzle 8 and guzzlehttp/psr7 3, but 0.1.0 required
+  Guzzle ^7.9 and psr7 ^2.7, so `composer require` failed. Both majors are now accepted.
+
 ## [0.1.0] - 2026-12-29
 
 ### Added
@@ -41,5 +48,6 @@ All notable changes to this project are documented in this file. The format foll
 - The cache adapter: `KeycloakCache` wraps a Laravel cache store as the PSR-6 pool of the client and the core.
   `keycloak:check` and `keycloak:signing-keys:refresh` warn when the store is not shared between processes.
 
-[Unreleased]: https://github.com/apacheborys/laravel-keycloak-bridge/compare/0.1.0...HEAD
+[Unreleased]: https://github.com/apacheborys/laravel-keycloak-bridge/compare/0.1.1...HEAD
+[0.1.1]: https://github.com/apacheborys/laravel-keycloak-bridge/compare/0.1.0...0.1.1
 [0.1.0]: https://github.com/apacheborys/laravel-keycloak-bridge/releases/tag/0.1.0
