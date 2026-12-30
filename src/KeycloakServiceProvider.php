@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace Apacheborys\LaravelKeycloakBridge;
 
+use Apacheborys\KeycloakBridgeCore\Assembly\BridgeServices;
 use Apacheborys\KeycloakBridgeCore\Bootstrap\KeycloakBootstrapper;
 use Apacheborys\KeycloakBridgeCore\Callsign\CallsignValuePrefixer;
+use Apacheborys\KeycloakBridgeCore\Config\BridgeConfig;
 use Apacheborys\KeycloakBridgeCore\Config\ReflectionPropertyReader;
-use Apacheborys\KeycloakBridgeCore\Config\UserEntityConfig;
 use Apacheborys\KeycloakBridgeCore\Events\CacheCatchUpCursorStore;
 use Apacheborys\KeycloakBridgeCore\Events\CatchUpCursorStoreInterface;
 use Apacheborys\KeycloakBridgeCore\Events\EventsCatchUp;
@@ -16,24 +17,14 @@ use Apacheborys\KeycloakBridgeCore\Events\KeycloakEventHandler;
 use Apacheborys\KeycloakBridgeCore\Events\LocalUserIteratorInterface;
 use Apacheborys\KeycloakBridgeCore\Events\WebhookRequestHandler;
 use Apacheborys\KeycloakBridgeCore\Jwt\JwtRequestAuthenticator;
-use Apacheborys\KeycloakBridgeCore\Mapper\CallsignedLocalUserMapper;
-use Apacheborys\KeycloakBridgeCore\Mapper\LocalEntityMapper;
 use Apacheborys\KeycloakBridgeCore\SigningKeys\SigningKeyRefresher;
-use Apacheborys\KeycloakPhpClient\Event\KeycloakEventFeed;
-use Apacheborys\KeycloakPhpClient\Http\KeycloakHttpClientFactory;
 use Apacheborys\KeycloakPhpClient\Http\KeycloakHttpClientInterface;
-use Apacheborys\KeycloakPhpClient\Mapper\LocalKeycloakUserBridgeMapperInterface;
 use Apacheborys\KeycloakPhpClient\Service\KeycloakJwtAcceptanceServiceInterface;
 use Apacheborys\KeycloakPhpClient\Service\KeycloakRealmServiceInterface;
-use Apacheborys\KeycloakPhpClient\Service\KeycloakServiceFactory;
 use Apacheborys\KeycloakPhpClient\Service\KeycloakServiceInterface;
 use Apacheborys\KeycloakPhpClient\Service\KeycloakUserIdentifierAttributeServiceInterface;
 use Apacheborys\KeycloakPhpClient\Service\KeycloakUserManagementServiceInterface;
-use Apacheborys\KeycloakPhpClient\ValueObject\KeycloakClientConfig;
-use Apacheborys\KeycloakPhpClient\ValueObject\SigningKeyCachePolicy;
-use Apacheborys\KeycloakPhpClient\Webhook\WebhookSignatureVerifier;
 use Apacheborys\LaravelKeycloakBridge\Auth\KeycloakGuard;
-use Apacheborys\LaravelKeycloakBridge\Config\BridgeConfig;
 use Apacheborys\LaravelKeycloakBridge\Console\BootstrapCommand;
 use Apacheborys\LaravelKeycloakBridge\Console\CheckCommand;
 use Apacheborys\LaravelKeycloakBridge\Console\EventsCatchUpCommand;
@@ -66,9 +57,10 @@ use Psr\Http\Message\StreamFactoryInterface;
 use Psr\Log\LoggerInterface;
 
 /**
- * Registers the bridge (TDD-005 §4.5). Every service is a lazy singleton: a wrong configuration fails at the first
- * use, with the core's or the client's message, and `keycloak:check` finds it at deploy time. Nothing here reads
- * env(), so `config:cache` works.
+ * Registers the bridge (TDD-005 §4.5). The core's BridgeServices builds the client and the core services, as in the
+ * Yii3 bridge (keycloak-cluster TASK-081); this provider gives it Laravel's objects and exposes each service as a
+ * lazy singleton. A wrong configuration fails at the first use, with the core's or the client's message, and
+ * `keycloak:check` finds it at deploy time. Nothing here reads env(), so `config:cache` works.
  *
  * The HTTP client is the application's PSR-18 client when the container has one, else Guzzle (shipped with
  * Laravel), with keycloak.http timeouts. The PSR-17 factories are Guzzle's unless the container has its own.
@@ -80,49 +72,58 @@ final class KeycloakServiceProvider extends ServiceProvider
     #[Override]
     public function register(): void
     {
-        $this->mergeConfigFrom(__DIR__ . '/../config/keycloak.php', 'keycloak');
+        $this->mergeConfigFrom(__DIR__ . '/../config/keycloak.php', Settings::CONFIG);
 
+        $this->app->singleton(Settings::class, static function (Application $app): Settings {
+            $config = $app->make(Repository::class)->get(Settings::CONFIG, []);
+
+            return Settings::fromArray(is_array($config) ? $config : []);
+        });
         $this->app->singleton(
             BridgeConfig::class,
-            static function (Application $app): BridgeConfig {
-                $config = $app->make(Repository::class)->get('keycloak', []);
-
-                return BridgeConfig::fromArray(is_array($config) ? $config : []);
-            },
+            static fn(Application $app): BridgeConfig => $app->make(Settings::class)->config,
         );
 
         $this->app->singleton(KeycloakCache::class, static function (Application $app): KeycloakCache {
             $cache = $app->make(CacheManager::class);
-            $store = $app->make(BridgeConfig::class)->cacheStore ?? $cache->getDefaultDriver();
+            $store = $app->make(Settings::class)->cacheStore ?? $cache->getDefaultDriver();
             $driver = $app->make(Repository::class)->get('cache.stores.' . $store . '.driver');
 
             return new KeycloakCache($store, is_string($driver) ? $driver : '', $cache->store($store));
         });
 
+        $this->app->singleton(BridgeServices::class, static function (Application $app): BridgeServices {
+            $config = $app->make(BridgeConfig::class);
+
+            return new BridgeServices(
+                $config,
+                self::httpClient($app, $config),
+                self::httpService($app, RequestFactoryInterface::class),
+                self::httpService($app, StreamFactoryInterface::class),
+                $app->make(KeycloakCache::class)->store(),
+                new LaravelEventSink($app->make(Dispatcher::class)),
+                $app->make(LoggerInterface::class),
+                static function (string $mapperClass) use ($app): object {
+                    $mapper = $app->make($mapperClass);
+
+                    // The core refuses an object that is not a mapper, naming the class.
+                    return is_object($mapper) ? $mapper : new \stdClass();
+                },
+                static fn(string $className): EloquentAttributeReader|ReflectionPropertyReader
+                    => is_subclass_of($className, Model::class)
+                        ? new EloquentAttributeReader()
+                        : new ReflectionPropertyReader(),
+            );
+        });
+
         $this->app->singleton(
-            CallsignValuePrefixer::class,
-            static fn(Application $app): CallsignValuePrefixer => new CallsignValuePrefixer(
-                $app->make(BridgeConfig::class)->callsign,
+            UserEntityConfigs::class,
+            static fn(Application $app): UserEntityConfigs => new UserEntityConfigs(
+                $app->make(BridgeServices::class)->userEntities(),
             ),
         );
 
-        $this->app->singleton(UserEntityConfigs::class, static function (Application $app): UserEntityConfigs {
-            $configs = [];
-            foreach ($app->make(BridgeConfig::class)->userEntities as $className => $entity) {
-                $configs[] = UserEntityConfig::fromArray(
-                    $className,
-                    $entity,
-                    is_subclass_of($className, Model::class)
-                        ? new EloquentAttributeReader()
-                        : new ReflectionPropertyReader(),
-                );
-            }
-
-            return new UserEntityConfigs($configs);
-        });
-
-        $this->registerKeycloakClient();
-        $this->registerCoreServices();
+        $this->registerServices();
         $this->registerEvents();
     }
 
@@ -140,12 +141,12 @@ final class KeycloakServiceProvider extends ServiceProvider
         $auth->extend(
             self::GUARD_DRIVER,
             function (Application $app, string $name, array $guardConfig) use ($auth): KeycloakGuard {
-                $config = $app->make(BridgeConfig::class);
+                $settings = $app->make(Settings::class);
                 $provider = $guardConfig['provider'] ?? null;
                 $guard = new KeycloakGuard(
                     $app->make(JwtRequestAuthenticator::class),
-                    $config->user,
-                    $config->exposeInfrastructureFailureStatus,
+                    $settings->userMode,
+                    $settings->config->exposeInfrastructureFailureStatus,
                     $app->make(Request::class),
                     is_string($provider) ? $auth->createUserProvider($provider) : null,
                 );
@@ -173,73 +174,46 @@ final class KeycloakServiceProvider extends ServiceProvider
         $this->registerEventsRoute($router);
     }
 
-    private function registerKeycloakClient(): void
+    private function registerServices(): void
     {
-        $this->app->singleton(KeycloakHttpClientInterface::class, static function (
-            Application $app,
-        ): KeycloakHttpClientInterface {
-            $config = $app->make(BridgeConfig::class);
-            $keys = $config->signingKeys;
+        $services = [
+            CallsignValuePrefixer::class => static fn(BridgeServices $s): object => $s->callsignPrefixer(),
+            KeycloakHttpClientInterface::class => static fn(BridgeServices $s): object => $s->keycloakHttpClient(),
+            KeycloakServiceInterface::class => static fn(BridgeServices $s): object => $s->keycloakService(),
+            SigningKeyRefresher::class => static fn(BridgeServices $s): object => $s->signingKeyRefresher(),
+            KeycloakEventHandler::class => static fn(BridgeServices $s): object => $s->eventHandler(),
+            WebhookRequestHandler::class => static fn(BridgeServices $s): object => $s->webhookRequestHandler(),
+        ];
+        foreach ($services as $id => $build) {
+            $this->app->singleton(
+                $id,
+                static fn(Application $app): object => $build($app->make(BridgeServices::class)),
+            );
+        }
 
-            return new KeycloakHttpClientFactory()->create(
-                new KeycloakClientConfig(
-                    $config->baseUrl,
-                    $config->clientRealm,
-                    $config->clientId,
-                    $config->clientSecret,
-                    $config->realmListTtl,
-                    new SigningKeyCachePolicy(
-                        $keys['ttl'],
-                        $keys['refresh_interval'],
-                        $keys['stale_grace'],
-                        $keys['discovery_ttl'],
-                        $keys['refresh_ahead_ratio'],
-                        $keys['cold_start_wait_ms'],
-                    ),
-                ),
-                self::httpClient($app, $config),
-                self::httpService($app, RequestFactoryInterface::class),
-                self::httpService($app, StreamFactoryInterface::class),
-                $app->make(KeycloakCache::class)->pool(),
+        // From the container's client interfaces, not BridgeServices' own: an app (or a test) that rebinds one of
+        // them, as Laravel apps do, still reaches the guard and the bootstrap.
+        $this->app->singleton(JwtRequestAuthenticator::class, static function (
+            Application $app,
+        ): JwtRequestAuthenticator {
+            $services = $app->make(BridgeServices::class);
+
+            return new JwtRequestAuthenticator(
+                $app->make(KeycloakJwtAcceptanceServiceInterface::class),
+                $services->config()->allowedIssuers,
+                $services->config()->allowedAudiences,
+                $services->userEntities(),
+                $services->callsignPrefixer(),
                 $app->make(LoggerInterface::class),
             );
         });
-
-        $this->app->singleton(KeycloakServiceInterface::class, static function (
-            Application $app,
-        ): KeycloakServiceInterface {
-            $config = $app->make(BridgeConfig::class);
-            $entities = $app->make(UserEntityConfigs::class)->all;
-            $prefixer = $app->make(CallsignValuePrefixer::class);
-            $mappers = [];
-            $mapperClasses = array_unique(array_map(
-                static fn(UserEntityConfig $entity): string => $entity->getMapper(),
-                $entities,
-            ));
-            foreach ($mapperClasses as $mapperClass) {
-                if ($mapperClass === LocalEntityMapper::class) {
-                    $mappers[] = new LocalEntityMapper($entities, $config->clientId, $config->clientSecret, $prefixer);
-                    continue;
-                }
-
-                $mapper = $app->make($mapperClass);
-                if (!$mapper instanceof LocalKeycloakUserBridgeMapperInterface) {
-                    throw new \InvalidArgumentException(sprintf(
-                        'The mapper "%s" does not implement %s.',
-                        $mapperClass,
-                        LocalKeycloakUserBridgeMapperInterface::class,
-                    ));
-                }
-
-                $mappers[] = new CallsignedLocalUserMapper($mapper, $prefixer);
-            }
-
-            return new KeycloakServiceFactory()->create(
-                $app->make(KeycloakHttpClientInterface::class),
-                $mappers,
-                $app->make(LoggerInterface::class),
-            );
-        });
+        $this->app->singleton(
+            KeycloakBootstrapper::class,
+            static fn(Application $app): KeycloakBootstrapper => new KeycloakBootstrapper(
+                $app->make(KeycloakUserIdentifierAttributeServiceInterface::class),
+                $app->make(BridgeServices::class)->userEntities(),
+            ),
+        );
 
         foreach ([
             KeycloakUserManagementServiceInterface::class,
@@ -251,62 +225,11 @@ final class KeycloakServiceProvider extends ServiceProvider
         }
     }
 
-    private function registerCoreServices(): void
-    {
-        $this->app->singleton(JwtRequestAuthenticator::class, static function (
-            Application $app,
-        ): JwtRequestAuthenticator {
-            $config = $app->make(BridgeConfig::class);
-
-            return new JwtRequestAuthenticator(
-                $app->make(KeycloakJwtAcceptanceServiceInterface::class),
-                $config->allowedIssuers,
-                $config->allowedAudiences,
-                $app->make(UserEntityConfigs::class)->all,
-                $app->make(CallsignValuePrefixer::class),
-                $app->make(LoggerInterface::class),
-            );
-        });
-
-        $this->app->singleton(
-            KeycloakBootstrapper::class,
-            static fn(Application $app): KeycloakBootstrapper => new KeycloakBootstrapper(
-                $app->make(KeycloakUserIdentifierAttributeServiceInterface::class),
-                $app->make(UserEntityConfigs::class)->all,
-            ),
-        );
-
-        $this->app->singleton(
-            SigningKeyRefresher::class,
-            static fn(Application $app): SigningKeyRefresher => new SigningKeyRefresher(
-                $app->make(KeycloakHttpClientInterface::class),
-                $app->make(BridgeConfig::class)->allowedIssuers,
-            ),
-        );
-    }
-
+    /**
+     * The app's local users and catch-up cursor store, unless it binds its own.
+     */
     private function registerEvents(): void
     {
-        $this->app->singleton(
-            KeycloakEventHandler::class,
-            static fn(Application $app): KeycloakEventHandler => new KeycloakEventHandler(
-                $app->make(KeycloakCache::class)->pool(),
-                new LaravelEventSink($app->make(Dispatcher::class)),
-                $app->make(BridgeConfig::class)->dedupeTtl,
-            ),
-        );
-
-        $this->app->singleton(WebhookRequestHandler::class, static function (Application $app): WebhookRequestHandler {
-            $config = $app->make(BridgeConfig::class);
-
-            return new WebhookRequestHandler(
-                new WebhookSignatureVerifier(null, $config->eventTolerance),
-                $config->eventSecrets,
-                $app->make(KeycloakEventHandler::class),
-                $app->make(LoggerInterface::class),
-            );
-        });
-
         $this->app->bindIf(
             LocalUserIteratorInterface::class,
             static fn(Application $app): LocalUserIteratorInterface => new EloquentLocalUserIterator(
@@ -317,9 +240,7 @@ final class KeycloakServiceProvider extends ServiceProvider
 
         $this->app->singleton(
             EventsReconciler::class,
-            static fn(Application $app): EventsReconciler => new EventsReconciler(
-                $app->make(KeycloakHttpClientInterface::class),
-                $app->make(KeycloakEventHandler::class),
+            static fn(Application $app): EventsReconciler => $app->make(BridgeServices::class)->reconciler(
                 $app->make(LocalUserIteratorInterface::class),
             ),
         );
@@ -327,40 +248,17 @@ final class KeycloakServiceProvider extends ServiceProvider
         $this->app->bindIf(
             CatchUpCursorStoreInterface::class,
             static fn(Application $app): CatchUpCursorStoreInterface => new CacheCatchUpCursorStore(
-                $app->make(KeycloakCache::class)->pool(),
+                $app->make(BridgeServices::class)->cachePool(),
             ),
             shared: true,
         );
 
-        $this->app->singleton(EventsCatchUp::class, static function (Application $app): EventsCatchUp {
-            $config = $app->make(BridgeConfig::class);
-            if (
-                !$config->catchUpEnabled
-                || $config->catchUpClientId === null
-                || $config->catchUpClientSecret === null
-            ) {
-                throw new \LogicException('keycloak.events.catch_up.enabled is false: the catch-up is not configured.');
-            }
-
-            $store = new KeycloakHttpClientFactory()->createEventStoreHttpClient(
-                new KeycloakClientConfig(
-                    $config->baseUrl,
-                    $config->catchUpRealm,
-                    $config->catchUpClientId,
-                    $config->catchUpClientSecret,
-                ),
-                self::httpClient($app, $config),
-                self::httpService($app, RequestFactoryInterface::class),
-                self::httpService($app, StreamFactoryInterface::class),
-                $app->make(KeycloakCache::class)->pool(),
-            );
-
-            return new EventsCatchUp(
-                new KeycloakEventFeed($store, $config->catchUpOverlapMs),
+        $this->app->singleton(
+            EventsCatchUp::class,
+            static fn(Application $app): EventsCatchUp => $app->make(BridgeServices::class)->catchUp(
                 $app->make(CatchUpCursorStoreInterface::class),
-                $app->make(KeycloakEventHandler::class),
-            );
-        });
+            ),
+        );
     }
 
     /**

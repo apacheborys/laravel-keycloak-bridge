@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Apacheborys\LaravelKeycloakBridge\Console;
 
+use Apacheborys\KeycloakBridgeCore\Config\BridgeConfig;
 use Apacheborys\KeycloakPhpClient\DTO\PasswordDto;
 use Apacheborys\KeycloakPhpClient\Entity\KeycloakUserInterface;
 use Apacheborys\KeycloakPhpClient\Service\KeycloakUserManagementServiceInterface;
-use Apacheborys\LaravelKeycloakBridge\Config\BridgeConfig;
 use Apacheborys\LaravelKeycloakBridge\Eloquent\EloquentLocalUserIterator;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Auth\Authenticatable;

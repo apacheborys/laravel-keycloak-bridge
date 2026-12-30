@@ -6,7 +6,7 @@ namespace Apacheborys\LaravelKeycloakBridge\Auth;
 
 use Apacheborys\KeycloakBridgeCore\Jwt\JwtAuthenticationFailure;
 use Apacheborys\KeycloakBridgeCore\Jwt\JwtRequestAuthenticator;
-use Apacheborys\LaravelKeycloakBridge\Config\BridgeConfig;
+use Apacheborys\LaravelKeycloakBridge\Settings;
 use Illuminate\Auth\GuardHelpers;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Guard;
@@ -38,7 +38,7 @@ final class KeycloakGuard implements Guard
         private Request $request,
         ?UserProvider $provider = null,
     ) {
-        if ($userMode === BridgeConfig::USER_PROVIDER && $provider === null) {
+        if ($userMode === Settings::USER_PROVIDER && $provider === null) {
             throw new InvalidArgumentException(
                 'keycloak.security.user is "provider", but the keycloak guard has no user provider: set "provider" '
                 . 'on the guard in config/auth.php.',
@@ -121,7 +121,7 @@ final class KeycloakGuard implements Guard
             throw KeycloakAuthenticationException::fromFailure($failure, $this->exposeInfrastructureFailureStatus);
         }
 
-        if ($this->userMode === BridgeConfig::USER_TOKEN || !$this->provider instanceof UserProvider) {
+        if ($this->userMode === Settings::USER_TOKEN || !$this->provider instanceof UserProvider) {
             return KeycloakTokenUser::fromToken($token);
         }
 

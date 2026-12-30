@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Apacheborys\LaravelKeycloakBridge\Console;
 
+use Apacheborys\KeycloakBridgeCore\Config\BridgeConfig;
 use Apacheborys\KeycloakBridgeCore\Events\EventsReconciler;
-use Apacheborys\LaravelKeycloakBridge\Config\BridgeConfig;
 use DateTimeImmutable;
 use Exception;
 use Illuminate\Console\Command;

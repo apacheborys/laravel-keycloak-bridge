@@ -4,7 +4,19 @@ declare(strict_types=1);
 
 namespace Apacheborys\LaravelKeycloakBridge\Tests\Feature;
 
+use Apacheborys\KeycloakBridgeCore\Assembly\BridgeServices;
+use Apacheborys\KeycloakBridgeCore\Bootstrap\KeycloakBootstrapper;
+use Apacheborys\KeycloakBridgeCore\Callsign\CallsignValuePrefixer;
+use Apacheborys\KeycloakBridgeCore\Config\BridgeConfig;
+use Apacheborys\KeycloakBridgeCore\Events\CatchUpCursorStoreInterface;
 use Apacheborys\KeycloakBridgeCore\Events\EventsCatchUp;
+use Apacheborys\KeycloakBridgeCore\Events\EventsReconciler;
+use Apacheborys\KeycloakBridgeCore\Events\KeycloakEventHandler;
+use Apacheborys\KeycloakBridgeCore\Events\LocalUserIteratorInterface;
+use Apacheborys\KeycloakBridgeCore\Events\WebhookRequestHandler;
+use Apacheborys\KeycloakBridgeCore\Jwt\JwtRequestAuthenticator;
+use Apacheborys\KeycloakBridgeCore\SigningKeys\SigningKeyRefresher;
+use Apacheborys\KeycloakPhpClient\Cache\SimpleCachePool;
 use Apacheborys\KeycloakPhpClient\Http\KeycloakHttpClientInterface;
 use Apacheborys\KeycloakPhpClient\Mapper\LocalKeycloakUserBridgeMapperInterface;
 use Apacheborys\KeycloakPhpClient\Service\KeycloakJwtAcceptanceServiceInterface;
@@ -14,14 +26,17 @@ use Apacheborys\KeycloakPhpClient\Service\KeycloakUserIdentifierAttributeService
 use Apacheborys\KeycloakPhpClient\Service\KeycloakUserManagementServiceInterface;
 use Apacheborys\LaravelKeycloakBridge\KeycloakCache;
 use Apacheborys\LaravelKeycloakBridge\KeycloakServiceProvider;
+use Apacheborys\LaravelKeycloakBridge\Settings;
 use Apacheborys\LaravelKeycloakBridge\Tests\Fixtures\User;
 use Apacheborys\LaravelKeycloakBridge\Tests\TestCase;
+use Apacheborys\LaravelKeycloakBridge\UserEntityConfigs;
 use Illuminate\Auth\AuthManager;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Routing\RouteCollection;
 use Illuminate\Routing\Router;
 use InvalidArgumentException;
 use LogicException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
 use stdClass;
@@ -114,6 +129,64 @@ final class ServiceProviderTest extends TestCase
         $routes->refreshNameLookups();
 
         self::assertSame('hooks/keycloak', $routes->getByName('keycloak.events')?->uri());
+    }
+
+    /**
+     * Every container entry of 0.1 stays, so apps that inject them keep working (TASK-081).
+     *
+     * @return iterable<string, array{class-string}>
+     */
+    public static function entries(): iterable
+    {
+        foreach ([
+            BridgeConfig::class,
+            Settings::class,
+            KeycloakCache::class,
+            CallsignValuePrefixer::class,
+            UserEntityConfigs::class,
+            KeycloakHttpClientInterface::class,
+            KeycloakServiceInterface::class,
+            JwtRequestAuthenticator::class,
+            KeycloakBootstrapper::class,
+            SigningKeyRefresher::class,
+            KeycloakEventHandler::class,
+            WebhookRequestHandler::class,
+            LocalUserIteratorInterface::class,
+            EventsReconciler::class,
+            CatchUpCursorStoreInterface::class,
+        ] as $id) {
+            yield $id => [$id];
+        }
+    }
+
+    /**
+     * @param class-string $id
+     */
+    #[DataProvider('entries')]
+    public function testEveryContainerEntryResolves(string $id): void
+    {
+        $this->app?->make(Repository::class)->set('keycloak.events.secrets', ['s']);
+
+        self::assertInstanceOf($id, $this->app?->make($id));
+    }
+
+    public function testTheCoreAssemblyBuildsTheServicesOnTheConfiguredStore(): void
+    {
+        $app = $this->app;
+        self::assertNotNull($app);
+        $services = $app->make(BridgeServices::class);
+        self::assertInstanceOf(BridgeServices::class, $services);
+
+        self::assertSame($services->keycloakHttpClient(), $app->make(KeycloakHttpClientInterface::class));
+        self::assertSame($services->keycloakService(), $app->make(KeycloakServiceInterface::class));
+        self::assertSame($services->config(), $app->make(BridgeConfig::class));
+        // The PSR-16 store is the core's pool, through the client's SimpleCachePool: no symfony/cache.
+        self::assertInstanceOf(SimpleCachePool::class, $services->cachePool());
+        $item = $services->cachePool()->getItem('keycloak.check')->set('stored');
+        $services->cachePool()->save($item);
+        $cache = $app->make(KeycloakCache::class);
+        self::assertInstanceOf(KeycloakCache::class, $cache);
+        self::assertSame('stored', $cache->store()->get('keycloak.check'));
     }
 
     public function testUsesTheConfiguredCacheStore(): void
