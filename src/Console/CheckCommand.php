@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Apacheborys\LaravelKeycloakBridge\Console;
 
+use Apacheborys\KeycloakBridgeCore\Config\BridgeConfig;
 use Apacheborys\KeycloakBridgeCore\Config\UserEntityConfig;
 use Apacheborys\KeycloakPhpClient\DTO\Request\Oidc\OidcTokenRequestDto;
 use Apacheborys\KeycloakPhpClient\Http\KeycloakHttpClientInterface;
-use Apacheborys\LaravelKeycloakBridge\Config\BridgeConfig;
 use Apacheborys\LaravelKeycloakBridge\KeycloakCache;
 use Apacheborys\LaravelKeycloakBridge\UserEntityConfigs;
 use Illuminate\Console\Command;

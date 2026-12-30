@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Apacheborys\LaravelKeycloakBridge\Tests\Feature;
 
+use Apacheborys\KeycloakBridgeCore\Assembly\BridgeServices;
+use Apacheborys\KeycloakBridgeCore\Config\BridgeConfig;
 use Apacheborys\KeycloakBridgeCore\Events\EventsCatchUp;
+use Apacheborys\KeycloakPhpClient\Cache\SimpleCachePool;
 use Apacheborys\KeycloakPhpClient\Http\KeycloakHttpClientInterface;
 use Apacheborys\KeycloakPhpClient\Mapper\LocalKeycloakUserBridgeMapperInterface;
 use Apacheborys\KeycloakPhpClient\Service\KeycloakJwtAcceptanceServiceInterface;
@@ -114,6 +117,25 @@ final class ServiceProviderTest extends TestCase
         $routes->refreshNameLookups();
 
         self::assertSame('hooks/keycloak', $routes->getByName('keycloak.events')?->uri());
+    }
+
+    public function testTheCoreAssemblyBuildsTheServicesOnTheConfiguredStore(): void
+    {
+        $app = $this->app;
+        self::assertNotNull($app);
+        $services = $app->make(BridgeServices::class);
+        self::assertInstanceOf(BridgeServices::class, $services);
+
+        self::assertSame($services->keycloakHttpClient(), $app->make(KeycloakHttpClientInterface::class));
+        self::assertSame($services->keycloakService(), $app->make(KeycloakServiceInterface::class));
+        self::assertSame($services->config(), $app->make(BridgeConfig::class));
+        // The PSR-16 store is the core's pool, through the client's SimpleCachePool: no symfony/cache.
+        self::assertInstanceOf(SimpleCachePool::class, $services->cachePool());
+        $item = $services->cachePool()->getItem('keycloak.check')->set('stored');
+        $services->cachePool()->save($item);
+        $cache = $app->make(KeycloakCache::class);
+        self::assertInstanceOf(KeycloakCache::class, $cache);
+        self::assertSame('stored', $cache->store()->get('keycloak.check'));
     }
 
     public function testUsesTheConfiguredCacheStore(): void

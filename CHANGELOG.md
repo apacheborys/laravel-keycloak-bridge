@@ -5,6 +5,26 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+Upgrade from 0.1: replace `Apacheborys\LaravelKeycloakBridge\Config\BridgeConfig` with the core's
+`Apacheborys\KeycloakBridgeCore\Config\BridgeConfig` (same keys and properties). Read the user mode and the cache
+store from `Apacheborys\LaravelKeycloakBridge\Settings`. `config/keycloak.php` does not change. The cache keys
+change, so the signing keys are fetched again once after the upgrade, and the deduplication of events starts empty.
+
+### Changed
+
+- Built on keycloak-bridge-core 0.2 (`^0.2`) and keycloak-php-client 0.9 (`^0.9`), as the Yii3 bridge is
+  (keycloak-cluster TASK-081). The core's `BridgeServices` builds the client, its service, the event handler, the
+  webhook handler, the reconciler and the catch-up. The guard's authenticator and the bootstrapper still take the
+  client interfaces from the container, so an app that rebinds one still reaches them.
+- The cache store is passed to the core as PSR-16, behind the client's `SimpleCachePool`; `symfony/cache` and
+  `psr/cache` are no longer required. `KeycloakCache::pool()` is replaced by `store()`.
+
+### Removed
+
+- `Config\BridgeConfig` and `Config\ConfigReader`: they moved into keycloak-bridge-core 0.2. `BridgeConfig::USER_TOKEN`
+  and `USER_PROVIDER` are now `Settings::USER_TOKEN` and `Settings::USER_PROVIDER`; `$config->user` is
+  `Settings::$userMode` and `$config->cacheStore` is `Settings::$cacheStore`.
+
 ## [0.1.1] - 2026-12-29
 
 ### Fixed

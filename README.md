@@ -9,7 +9,8 @@ truth. The bridge gives you:
 - Keycloak user events as Laravel events: a signed webhook route, a catch-up from the event store and a
   reconciliation.
 
-The JWT checks, the mapping and the event handling come from the core. So the answers and reason codes are the same
+The JWT checks, the mapping, the event handling and the assembly of these services (`BridgeServices`, core 0.2) come
+from the core, as in [yii3-keycloak-bridge](https://github.com/apacheborys/yii3-keycloak-bridge). So the answers and reason codes are the same
 as in [symfony-keycloak-bundle](https://github.com/apacheborys/symfony-keycloak-bundle). The design is
 [TDD-005](https://github.com/apacheborys/keycloak-cluster/blob/main/docs/architecture/tdd/TDD-005-bridge-core-and-laravel.md)
 in the demo stand, [keycloak-cluster](https://github.com/apacheborys/keycloak-cluster).
@@ -110,7 +111,7 @@ The reasons are:
 
 Set `security.expose_infrastructure_failure_status` to `false` to answer 401 for the infrastructure reasons as well.
 
-keycloak-php-client 0.8 fails closed. When Keycloak cannot give the signing keys, the token is not verified: the
+keycloak-php-client fails closed. When Keycloak cannot give the signing keys, the token is not verified: the
 answer is `401 token_validation_failed`, not 503.
 
 ## Moving users to Keycloak
@@ -164,7 +165,8 @@ There are three ways to receive events:
 ## Cache
 
 Signing keys, event deduplication and the catch-up cursor are kept in the cache store named by `cache_store`. When it
-is null, the default store is used.
+is null, the default store is used. The store is used as the PSR-16 cache it is, through the client's
+`SimpleCachePool`, so the bridge needs no `symfony/cache`.
 
 Use a store that all workers share. With `array` or `null`, every request fetches the keys again and events are not
 deduplicated. `keycloak:check` warns about such a store.
