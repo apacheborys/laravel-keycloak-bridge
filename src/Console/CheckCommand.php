@@ -6,6 +6,7 @@ namespace Apacheborys\LaravelKeycloakBridge\Console;
 
 use Apacheborys\KeycloakBridgeCore\Config\BridgeConfig;
 use Apacheborys\KeycloakBridgeCore\Config\UserEntityConfig;
+use Apacheborys\KeycloakBridgeCore\Events\JobRunner;
 use Apacheborys\KeycloakPhpClient\DTO\Request\Oidc\OidcTokenRequestDto;
 use Apacheborys\KeycloakPhpClient\Http\KeycloakHttpClientInterface;
 use Apacheborys\LaravelKeycloakBridge\KeycloakCache;
@@ -22,7 +23,8 @@ use Throwable;
  * - reads each mapped property of the first row of each model, because Eloquent attribute names are only known
  *   at the first read;
  * - gets a client-credentials token, which checks the base URL, the realm, the client id and the secret;
- * - warns when the cache store is not shared between processes.
+ * - warns when the cache store is not shared between processes;
+ * - warns when the catch-up and the reconcile have no lock (keycloak-cluster TDD-007).
  *
  * Exit 1 on any failure; a warning alone exits 0.
  */
@@ -59,6 +61,14 @@ final class CheckCommand extends Command
                 '<comment>WARNING</comment> cache store "%s" keeps nothing between processes: signing keys are '
                 . 'fetched again on every request and events are not deduplicated. Use a shared store.',
                 $cache->storeName(),
+            ));
+        }
+
+        if (!$container->make(JobRunner::class)->hasLock()) {
+            $this->line(sprintf(
+                '<comment>WARNING</comment> cache store "%s" has no locks: %s',
+                $cache->storeName(),
+                sprintf(JobRunner::NO_LOCK_WARNING, 'keycloak:events:catch-up and keycloak:events:reconcile'),
             ));
         }
 

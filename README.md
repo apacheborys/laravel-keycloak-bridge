@@ -151,6 +151,30 @@ There are three ways to receive events:
 - **Reconcile.** `php artisan keycloak:events:reconcile` dispatches an event for every Keycloak user. It also
   dispatches one for every local user whose `keycloak_id` no longer exists in Keycloak.
 
+### On a schedule
+
+Since 0.3, run the catch-up in the background with Laravel's scheduler, and the reconcile more rarely, as a safety
+net for events that expired or committed late:
+
+```php
+// routes/console.php
+use Illuminate\Support\Facades\Schedule;
+
+Schedule::command('keycloak:events:catch-up')->everyTenMinutes()->onOneServer();
+Schedule::command('keycloak:events:reconcile')->daily()->onOneServer();
+```
+
+- Run `php artisan keycloak:events:catch-up --since=now` once when you deploy it, so the first scheduled run has a
+  cursor.
+- The commands take a lock on the cache store themselves (`events.lock_ttl`, 900 seconds), so a manual run cannot
+  overlap a scheduled one either. A run that finds the lock held prints `another run holds the lock; skipped` and
+  exits 0. The database, file, Redis, Memcached and DynamoDB stores have locks. With a store without locks the
+  commands warn, and so does `keycloak:check`. To use another lock, bind
+  `Apacheborys\KeycloakBridgeCore\Events\JobLockInterface`.
+- Watch it with `php artisan keycloak:events:status --max-age=30m`: it exits 1 when no catch-up succeeded within
+  30 minutes, or never. It reads only the cache, so it answers while Keycloak is down. `--job=reconcile` checks the
+  reconcile.
+
 ## Commands
 
 | Command | What it does |
@@ -161,10 +185,11 @@ There are three ways to receive events:
 | `keycloak:users:export [--model=] [--chunk=100] [--dry-run]` | Exports users with their hashes. |
 | `keycloak:events:catch-up [--realm=] [--since=] [--from-start] [--max-pages=]` | Dispatches stored events. |
 | `keycloak:events:reconcile [--realm=] [--since=]` | Reconciles Keycloak users and reports missing ones. |
+| `keycloak:events:status [--job=catch-up] [--realm=] [--max-age=30m]` | Says when the job last succeeded; exit 1 if too long ago. |
 
 ## Cache
 
-Signing keys, event deduplication and the catch-up cursor are kept in the cache store named by `cache_store`. When it
+Signing keys, event deduplication, the catch-up cursor, the jobs' last runs and their locks are kept in the cache store named by `cache_store`. When it
 is null, the default store is used. The store is used as the PSR-16 cache it is, through the client's
 `SimpleCachePool`, so the bridge needs no `symfony/cache`.
 

@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- The catch-up and the reconcile on a schedule (keycloak-cluster TDD-007, on keycloak-bridge-core 0.3):
+  - both take a lock on the cache store (`events.lock_ttl`, 900 seconds), through `Events\LaravelJobLock`. A run
+    that finds it held is skipped and exits 0. An app can bind its own
+    `Apacheborys\KeycloakBridgeCore\Events\JobLockInterface`;
+  - each run's outcome is kept in the cache (`JobStatusStoreInterface`, bindable);
+  - `keycloak:events:status [--job=] [--realm=] [--max-age=30m]` exits 1 when no run succeeded within the age;
+  - without a lock the commands warn, and so does `keycloak:check`;
+  - a scheduler recipe in the README.
+
+### Changed
+
+- Requires keycloak-bridge-core `^0.3`.
+- The catch-up reads its cursor under the lock. A missing starting point is recorded as a failure, so
+  `keycloak:events:status` shows it.
+
 ## [0.2.0] — 2026-12-30
 
 Upgrade from 0.1: replace `Apacheborys\LaravelKeycloakBridge\Config\BridgeConfig` with the core's

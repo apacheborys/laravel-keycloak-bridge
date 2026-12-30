@@ -12,7 +12,7 @@
     ],
     "require": {
         "php": "^8.4",
-        "apacheborys/keycloak-bridge-core": "^0.2",
+        "apacheborys/keycloak-bridge-core": "dev-feat/task-082-scheduled-catch-up as 0.3.0",
         "apacheborys/keycloak-php-client": "^0.9",
         "guzzlehttp/guzzle": "^7.9 || ^8.0",
         "guzzlehttp/psr7": "^2.7 || ^3.0",

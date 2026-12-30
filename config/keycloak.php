@@ -66,5 +66,8 @@ return [
         'reconcile' => [
             'realm' => null, // null: client_realm
         ],
+        // The catch-up and the reconcile take a lock on the cache store for this long, so a crashed run does not hold
+        // it for ever. Longer than a run; a run that takes longer may overlap the next, which is harmless.
+        'lock_ttl' => 900,
     ],
 ];

@@ -10,9 +10,13 @@ use Apacheborys\KeycloakBridgeCore\Callsign\CallsignValuePrefixer;
 use Apacheborys\KeycloakBridgeCore\Config\BridgeConfig;
 use Apacheborys\KeycloakBridgeCore\Config\ReflectionPropertyReader;
 use Apacheborys\KeycloakBridgeCore\Events\CacheCatchUpCursorStore;
+use Apacheborys\KeycloakBridgeCore\Events\CacheJobStatusStore;
 use Apacheborys\KeycloakBridgeCore\Events\CatchUpCursorStoreInterface;
 use Apacheborys\KeycloakBridgeCore\Events\EventsCatchUp;
 use Apacheborys\KeycloakBridgeCore\Events\EventsReconciler;
+use Apacheborys\KeycloakBridgeCore\Events\JobLockInterface;
+use Apacheborys\KeycloakBridgeCore\Events\JobRunner;
+use Apacheborys\KeycloakBridgeCore\Events\JobStatusStoreInterface;
 use Apacheborys\KeycloakBridgeCore\Events\KeycloakEventHandler;
 use Apacheborys\KeycloakBridgeCore\Events\LocalUserIteratorInterface;
 use Apacheborys\KeycloakBridgeCore\Events\WebhookRequestHandler;
@@ -29,11 +33,13 @@ use Apacheborys\LaravelKeycloakBridge\Console\BootstrapCommand;
 use Apacheborys\LaravelKeycloakBridge\Console\CheckCommand;
 use Apacheborys\LaravelKeycloakBridge\Console\EventsCatchUpCommand;
 use Apacheborys\LaravelKeycloakBridge\Console\EventsReconcileCommand;
+use Apacheborys\LaravelKeycloakBridge\Console\EventsStatusCommand;
 use Apacheborys\LaravelKeycloakBridge\Console\ExportUsersCommand;
 use Apacheborys\LaravelKeycloakBridge\Console\RefreshSigningKeysCommand;
 use Apacheborys\LaravelKeycloakBridge\Eloquent\EloquentAttributeReader;
 use Apacheborys\LaravelKeycloakBridge\Eloquent\EloquentLocalUserIterator;
 use Apacheborys\LaravelKeycloakBridge\Events\LaravelEventSink;
+use Apacheborys\LaravelKeycloakBridge\Events\LaravelJobLock;
 use Apacheborys\LaravelKeycloakBridge\Http\AuthenticateWithKeycloak;
 use Apacheborys\LaravelKeycloakBridge\Http\KeycloakEventWebhookController;
 use GuzzleHttp\Client as GuzzleClient;
@@ -41,6 +47,7 @@ use GuzzleHttp\Psr7\HttpFactory;
 use Illuminate\Auth\AuthManager;
 use Illuminate\Cache\CacheManager;
 use Illuminate\Container\Container;
+use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Container\Container as ContainerContract;
 use Illuminate\Contracts\Events\Dispatcher;
@@ -168,6 +175,7 @@ final class KeycloakServiceProvider extends ServiceProvider
                 ExportUsersCommand::class,
                 EventsReconcileCommand::class,
                 EventsCatchUpCommand::class,
+                EventsStatusCommand::class,
             ]);
         }
 
@@ -252,6 +260,27 @@ final class KeycloakServiceProvider extends ServiceProvider
             ),
             shared: true,
         );
+
+        $this->app->bindIf(
+            JobStatusStoreInterface::class,
+            static fn(Application $app): JobStatusStoreInterface => new CacheJobStatusStore(
+                $app->make(BridgeServices::class)->cachePool(),
+            ),
+            shared: true,
+        );
+
+        // The app's JobLockInterface if it binds one, else a lock on the bridge's store when it has locks
+        // (database, file, redis, memcached, dynamodb, array within one process), else none.
+        $this->app->singleton(JobRunner::class, static function (Application $app): JobRunner {
+            $store = $app->make(KeycloakCache::class)->store()->getStore();
+
+            return $app->make(BridgeServices::class)->jobRunner(
+                $app->bound(JobLockInterface::class)
+                    ? $app->make(JobLockInterface::class)
+                    : ($store instanceof LockProvider ? new LaravelJobLock($store) : null),
+                $app->make(JobStatusStoreInterface::class),
+            );
+        });
 
         $this->app->singleton(
             EventsCatchUp::class,
