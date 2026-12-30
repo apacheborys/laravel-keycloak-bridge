@@ -6,6 +6,7 @@ namespace Apacheborys\LaravelKeycloakBridge;
 
 use Apacheborys\KeycloakBridgeCore\Assembly\BridgeServices;
 use Apacheborys\KeycloakBridgeCore\Bootstrap\KeycloakBootstrapper;
+use Apacheborys\KeycloakBridgeCore\Callsign\CallsignValuePrefixer;
 use Apacheborys\KeycloakBridgeCore\Config\BridgeConfig;
 use Apacheborys\KeycloakBridgeCore\Config\ReflectionPropertyReader;
 use Apacheborys\KeycloakBridgeCore\Events\CacheCatchUpCursorStore;
@@ -176,6 +177,7 @@ final class KeycloakServiceProvider extends ServiceProvider
     private function registerServices(): void
     {
         $services = [
+            CallsignValuePrefixer::class => static fn(BridgeServices $s): object => $s->callsignPrefixer(),
             KeycloakHttpClientInterface::class => static fn(BridgeServices $s): object => $s->keycloakHttpClient(),
             KeycloakServiceInterface::class => static fn(BridgeServices $s): object => $s->keycloakService(),
             SigningKeyRefresher::class => static fn(BridgeServices $s): object => $s->signingKeyRefresher(),
