@@ -170,7 +170,9 @@ Schedule::command('keycloak:events:reconcile')->daily()->onOneServer();
   overlap a scheduled one either. A run that finds the lock held prints `another run holds the lock; skipped` and
   exits 0. The database, file, Redis, Memcached and DynamoDB stores have locks. With a store without locks the
   commands warn, and so does `keycloak:check`. To use another lock, bind
-  `Apacheborys\KeycloakBridgeCore\Events\JobLockInterface`.
+  `Apacheborys\KeycloakBridgeCore\Events\JobLockInterface`. A run killed mid-way (a deploy stopping the scheduler)
+  leaves its lock until `events.lock_ttl` runs out, and runs are skipped until then: keep it a little above your
+  longest run.
 - Watch it with `php artisan keycloak:events:status --max-age=30m`: it exits 1 when no catch-up succeeded within
   30 minutes, or never. It reads only the cache, so it answers while Keycloak is down. `--job=reconcile` checks the
   reconcile.
