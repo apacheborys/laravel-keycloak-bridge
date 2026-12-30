@@ -17,7 +17,7 @@ in the demo stand, [keycloak-cluster](https://github.com/apacheborys/keycloak-cl
 
 ## Status
 
-Version 0.1.1 is the latest release. The package is not on Packagist: install it from GitHub, as below.
+Version 0.2.0 is the latest release. The package is not on Packagist: install it from GitHub, as below.
 
 ## Quickstart
 
@@ -27,7 +27,7 @@ Needs PHP 8.4 and Laravel 13. The values below are the demo stand's.
 composer config repositories.keycloak-php-client '{"type": "vcs", "url": "https://github.com/apacheborys/keycloak-php-client", "no-api": true}'
 composer config repositories.keycloak-bridge-core '{"type": "vcs", "url": "https://github.com/apacheborys/keycloak-bridge-core", "no-api": true}'
 composer config repositories.laravel-keycloak-bridge '{"type": "vcs", "url": "https://github.com/apacheborys/laravel-keycloak-bridge", "no-api": true}'
-composer require apacheborys/laravel-keycloak-bridge:^0.1
+composer require apacheborys/laravel-keycloak-bridge:^0.2
 php artisan vendor:publish --tag=keycloak-config
 php artisan vendor:publish --tag=keycloak-migrations
 php artisan migrate
