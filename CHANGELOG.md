@@ -5,6 +5,25 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-30
+
+### Added
+
+- The catch-up and the reconcile on a schedule (keycloak-cluster TDD-007, on keycloak-bridge-core 0.3):
+  - both take a lock on the cache store (`events.lock_ttl`, 900 seconds), through `Events\LaravelJobLock`. A run
+    that finds it held is skipped and exits 0. An app can bind its own
+    `Apacheborys\KeycloakBridgeCore\Events\JobLockInterface`;
+  - each run's outcome is kept in the cache (`JobStatusStoreInterface`, bindable);
+  - `keycloak:events:status [--job=] [--realm=] [--max-age=30m]` exits 1 when no run succeeded within the age;
+  - without a lock the commands warn, and so does `keycloak:check`;
+  - a scheduler recipe in the README.
+
+### Changed
+
+- Requires keycloak-bridge-core `^0.3`.
+- The catch-up reads its cursor under the lock. A missing starting point is recorded as a failure, so
+  `keycloak:events:status` shows it.
+
 ## [0.2.0] — 2026-12-30
 
 Upgrade from 0.1: replace `Apacheborys\LaravelKeycloakBridge\Config\BridgeConfig` with the core's
@@ -70,7 +89,8 @@ change, so the signing keys are fetched again once after the upgrade, and the de
 - The cache adapter: `KeycloakCache` wraps a Laravel cache store as the PSR-6 pool of the client and the core.
   `keycloak:check` and `keycloak:signing-keys:refresh` warn when the store is not shared between processes.
 
-[Unreleased]: https://github.com/apacheborys/laravel-keycloak-bridge/compare/0.2.0...HEAD
+[Unreleased]: https://github.com/apacheborys/laravel-keycloak-bridge/compare/0.3.0...HEAD
+[0.3.0]: https://github.com/apacheborys/laravel-keycloak-bridge/compare/0.2.0...0.3.0
 [0.2.0]: https://github.com/apacheborys/laravel-keycloak-bridge/compare/0.1.1...0.2.0
 [0.1.1]: https://github.com/apacheborys/laravel-keycloak-bridge/compare/0.1.0...0.1.1
 [0.1.0]: https://github.com/apacheborys/laravel-keycloak-bridge/releases/tag/0.1.0

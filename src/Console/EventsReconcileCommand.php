@@ -6,6 +6,7 @@ namespace Apacheborys\LaravelKeycloakBridge\Console;
 
 use Apacheborys\KeycloakBridgeCore\Config\BridgeConfig;
 use Apacheborys\KeycloakBridgeCore\Events\EventsReconciler;
+use Apacheborys\KeycloakBridgeCore\Events\JobRunner;
 use DateTimeImmutable;
 use Exception;
 use Illuminate\Console\Command;
@@ -25,7 +26,7 @@ final class EventsReconcileCommand extends Command
     /** @var string */
     protected $description = 'Dispatch an event for every Keycloak user and for every local user missing there.';
 
-    public function handle(EventsReconciler $reconciler, BridgeConfig $config): int
+    public function handle(EventsReconciler $reconciler, JobRunner $runner, BridgeConfig $config): int
     {
         $realm = $this->option('realm') ?? $config->reconcileRealm;
         if (!is_string($realm) || $realm === '') {
@@ -46,15 +47,25 @@ final class EventsReconcileCommand extends Command
             }
         }
 
-        $result = $reconciler->run($realm, $since);
+        if (!$runner->hasLock()) {
+            $this->components->warn(sprintf(JobRunner::NO_LOCK_WARNING, JobRunner::RECONCILE));
+        }
 
-        $this->line(sprintf(
-            'Realm %s: %d users reconciled, %d local users missing in Keycloak%s.',
-            $realm,
-            $result->getReconciled(),
-            $result->getMissing(),
-            $result->areLocalUsersChecked() ? '' : ' (no LocalUserIterator configured)',
-        ));
+        $run = $runner->run(JobRunner::RECONCILE, $realm, function () use ($reconciler, $realm, $since): array {
+            $result = $reconciler->run($realm, $since);
+            $this->line(sprintf(
+                'Realm %s: %d users reconciled, %d local users missing in Keycloak%s.',
+                $realm,
+                $result->getReconciled(),
+                $result->getMissing(),
+                $result->areLocalUsersChecked() ? '' : ' (no LocalUserIterator configured)',
+            ));
+
+            return $result->toCounts();
+        });
+        if (!$run->ran) {
+            $this->line(sprintf(JobRunner::BUSY_MESSAGE, $realm));
+        }
 
         return self::SUCCESS;
     }

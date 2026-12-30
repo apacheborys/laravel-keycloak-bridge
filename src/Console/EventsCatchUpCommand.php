@@ -6,6 +6,7 @@ namespace Apacheborys\LaravelKeycloakBridge\Console;
 
 use Apacheborys\KeycloakBridgeCore\Config\BridgeConfig;
 use Apacheborys\KeycloakBridgeCore\Events\EventsCatchUp;
+use Apacheborys\KeycloakBridgeCore\Events\JobRunner;
 use Apacheborys\KeycloakPhpClient\Event\EventFeedCursor;
 use Apacheborys\KeycloakPhpClient\Event\EventFeedUnsupportedException;
 use DateTimeImmutable;
@@ -14,7 +15,9 @@ use Illuminate\Console\Command;
 
 /**
  * Reads the realm's stored events from the cursor on and dispatches them, as the Symfony bundle's
- * `keycloak:events:catch-up`. Registered when keycloak.events.catch_up.enabled is true.
+ * `keycloak:events:catch-up`. Runs through the core's JobRunner (keycloak-cluster TDD-007): one run per realm at a
+ * time when the cache store has locks, and the outcome kept for `keycloak:events:status`. The cursor is read under
+ * the lock, so two runs never start from the same one.
  */
 final class EventsCatchUpCommand extends Command
 {
@@ -28,7 +31,7 @@ final class EventsCatchUpCommand extends Command
     /** @var string */
     protected $description = 'Dispatch the Keycloak events stored since the last run.';
 
-    public function handle(EventsCatchUp $catchUp, BridgeConfig $config): int
+    public function handle(EventsCatchUp $catchUp, JobRunner $runner, BridgeConfig $config): int
     {
         $realm = $this->option('realm') ?? $config->catchUpRealm;
         $maxPages = $this->option('max-pages');
@@ -38,31 +41,45 @@ final class EventsCatchUpCommand extends Command
             return self::INVALID;
         }
 
-        $cursor = $catchUp->storedCursor($realm) ?? $this->startingPoint($realm);
-        if ($cursor === null) {
-            return self::FAILURE;
+        if (!$runner->hasLock()) {
+            $this->components->warn(sprintf(JobRunner::NO_LOCK_WARNING, JobRunner::CATCH_UP));
         }
 
         try {
-            $result = $catchUp->run($realm, $cursor, (int) $maxPages);
+            $run = $runner->run(JobRunner::CATCH_UP, $realm, function () use ($catchUp, $realm, $maxPages): array {
+                $cursor = $catchUp->storedCursor($realm) ?? $this->startingPoint($realm);
+                $result = $catchUp->run($realm, $cursor, (int) $maxPages);
+                $this->line(sprintf(
+                    'Realm %s: %d dispatched, %d duplicates, cursor at %s.',
+                    $realm,
+                    $result->getDispatched(),
+                    $result->getDuplicates(),
+                    new DateTimeImmutable('@' . intdiv($result->getCursor()->getTimeMs(), 1000))->format(DATE_ATOM),
+                ));
+
+                return $result->toCounts();
+            });
         } catch (EventFeedUnsupportedException $exception) {
             $this->components->error($exception->getMessage() . ' Run keycloak:events:reconcile instead.');
 
             return self::FAILURE;
+        } catch (NoStartingPoint $exception) {
+            $this->components->error($exception->getMessage());
+
+            return self::FAILURE;
         }
 
-        $this->line(sprintf(
-            'Realm %s: %d dispatched, %d duplicates, cursor at %s.',
-            $realm,
-            $result->getDispatched(),
-            $result->getDuplicates(),
-            new DateTimeImmutable('@' . intdiv($result->getCursor()->getTimeMs(), 1000))->format(DATE_ATOM),
-        ));
+        if (!$run->ran) {
+            $this->line(sprintf(JobRunner::BUSY_MESSAGE, $realm));
+        }
 
         return self::SUCCESS;
     }
 
-    private function startingPoint(string $realm): ?EventFeedCursor
+    /**
+     * @throws NoStartingPoint recorded by the runner as a failure, so that the status command reports it
+     */
+    private function startingPoint(string $realm): EventFeedCursor
     {
         if ($this->option('from-start') === true) {
             return EventFeedCursor::fromTheStart();
@@ -70,21 +87,17 @@ final class EventsCatchUpCommand extends Command
 
         $since = $this->option('since');
         if (!is_string($since) || $since === '') {
-            $this->components->error(sprintf(
+            throw new NoStartingPoint(sprintf(
                 'No cursor is stored for realm %s. Run once with --since=now (or a date) or --from-start. '
                 . 'If a cursor was stored before, its store was emptied: run keycloak:events:reconcile too.',
                 $realm,
             ));
-
-            return null;
         }
 
         try {
             return EventFeedCursor::since(new DateTimeImmutable($since));
-        } catch (Exception) {
-            $this->components->error(sprintf('--since: "%s" is not a date.', $since));
-
-            return null;
+        } catch (Exception $e) {
+            throw new NoStartingPoint(sprintf('--since: "%s" is not a date.', $since), previous: $e);
         }
     }
 }
