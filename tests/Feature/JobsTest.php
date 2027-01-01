@@ -187,6 +187,14 @@ final class JobsTest extends TestCase
         $this->command('keycloak:events:catch-up', ['--since' => 'now'])
             ->expectsOutputToContain('No lock is configured: overlapping runs of catch-up are not kept apart.')
             ->assertExitCode(0);
+        $this->command('keycloak:passwords:forward')
+            ->expectsOutputToContain('No lock is configured: overlapping runs of password-forward are not kept apart.')
+            ->expectsOutputToContain('sent 0')
+            ->assertExitCode(0);
+        $this->command('keycloak:users:migrate')
+            ->expectsOutputToContain('No lock is configured: overlapping runs of migration are not kept apart.')
+            ->expectsOutputToContain('  no users to migrate')
+            ->assertExitCode(0);
         $this->keycloak->onJson('POST', '/realms/users/protocol/openid-connect/token', [
             'access_token' => 'token',
             'expires_in' => 300,

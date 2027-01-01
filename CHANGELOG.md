@@ -5,6 +5,28 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Upgrade from 0.3
+
+- Requires keycloak-bridge-core 0.4 and keycloak-php-client 0.11 (`^0.4`, `^0.11`). The core needs `ext-sodium`.
+- Publish and run the new migration (`vendor:publish --tag=keycloak-migrations`): the `keycloak_password_forwards`
+  table.
+- With the events on, a Keycloak password change now empties the user's local hash (keycloak-cluster ADR 0020):
+  every login goes through Keycloak.
+- `keycloak:users:export` is deprecated; it runs `keycloak:users:migrate --refuse-without-hash` and goes in 0.5.
+
+### Added
+
+- The migration (keycloak-cluster TDD-010, ADR 0019, ADR 0020; TASK-095). See
+  [docs/migrating-users.md](docs/migrating-users.md).
+  - `keycloak:users:migrate`: links, creates or reports each user without a `keycloak_id`, and writes the id back.
+    A hash other than bcrypt or argon2 gets `UPDATE_PASSWORD`. It resumes, retries, and reports.
+  - `keycloak:migration:preflight` and `keycloak:users:legacy-report`.
+  - `PasswordForwarder` in the container, and `keycloak:passwords:forward`: the passwords the app changes reach
+    Keycloak. They wait in the `keycloak_password_forwards` table, sealed with `app.key`, one row per user.
+  - The core's `DropLocalPasswordHash` listens to `UserPasswordChanged` and empties the user's local hash.
+  - `Migration\EloquentMigrationUserSource`, `Migration\EloquentLocalPasswordHashes` and
+    `Migration\DatabasePasswordForwardStore`, each bindable; `keycloak.migration` (`lock_ttl`, `forward.*`).
+
 ## [0.3.0] - 2026-12-30
 
 ### Added

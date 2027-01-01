@@ -21,7 +21,16 @@ use Apacheborys\KeycloakBridgeCore\Events\KeycloakEventHandler;
 use Apacheborys\KeycloakBridgeCore\Events\LocalUserIteratorInterface;
 use Apacheborys\KeycloakBridgeCore\Events\WebhookRequestHandler;
 use Apacheborys\KeycloakBridgeCore\Jwt\JwtRequestAuthenticator;
+use Apacheborys\KeycloakBridgeCore\Migration\DropLocalPasswordHash;
+use Apacheborys\KeycloakBridgeCore\Migration\LegacyCredentialReport;
+use Apacheborys\KeycloakBridgeCore\Migration\LocalPasswordHashesInterface;
+use Apacheborys\KeycloakBridgeCore\Migration\MigrationUserSourceInterface;
+use Apacheborys\KeycloakBridgeCore\Migration\PasswordForwarder;
+use Apacheborys\KeycloakBridgeCore\Migration\PasswordForwardStoreInterface;
+use Apacheborys\KeycloakBridgeCore\Migration\PasswordSealer;
+use Apacheborys\KeycloakBridgeCore\Migration\UserMigrator;
 use Apacheborys\KeycloakBridgeCore\SigningKeys\SigningKeyRefresher;
+use Apacheborys\KeycloakPhpClient\Event\UserPasswordChanged;
 use Apacheborys\KeycloakPhpClient\Http\KeycloakHttpClientInterface;
 use Apacheborys\KeycloakPhpClient\Service\KeycloakJwtAcceptanceServiceInterface;
 use Apacheborys\KeycloakPhpClient\Service\KeycloakRealmServiceInterface;
@@ -35,6 +44,10 @@ use Apacheborys\LaravelKeycloakBridge\Console\EventsCatchUpCommand;
 use Apacheborys\LaravelKeycloakBridge\Console\EventsReconcileCommand;
 use Apacheborys\LaravelKeycloakBridge\Console\EventsStatusCommand;
 use Apacheborys\LaravelKeycloakBridge\Console\ExportUsersCommand;
+use Apacheborys\LaravelKeycloakBridge\Console\ForwardPasswordsCommand;
+use Apacheborys\LaravelKeycloakBridge\Console\LegacyReportCommand;
+use Apacheborys\LaravelKeycloakBridge\Console\MigrateUsersCommand;
+use Apacheborys\LaravelKeycloakBridge\Console\MigrationPreflightCommand;
 use Apacheborys\LaravelKeycloakBridge\Console\RefreshSigningKeysCommand;
 use Apacheborys\LaravelKeycloakBridge\Eloquent\EloquentAttributeReader;
 use Apacheborys\LaravelKeycloakBridge\Eloquent\EloquentLocalUserIterator;
@@ -42,6 +55,9 @@ use Apacheborys\LaravelKeycloakBridge\Events\LaravelEventSink;
 use Apacheborys\LaravelKeycloakBridge\Events\LaravelJobLock;
 use Apacheborys\LaravelKeycloakBridge\Http\AuthenticateWithKeycloak;
 use Apacheborys\LaravelKeycloakBridge\Http\KeycloakEventWebhookController;
+use Apacheborys\LaravelKeycloakBridge\Migration\DatabasePasswordForwardStore;
+use Apacheborys\LaravelKeycloakBridge\Migration\EloquentLocalPasswordHashes;
+use Apacheborys\LaravelKeycloakBridge\Migration\EloquentMigrationUserSource;
 use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\Psr7\HttpFactory;
 use Illuminate\Auth\AuthManager;
@@ -53,6 +69,7 @@ use Illuminate\Contracts\Container\Container as ContainerContract;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Foundation\CachesRoutes;
+use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Router;
@@ -132,6 +149,7 @@ final class KeycloakServiceProvider extends ServiceProvider
 
         $this->registerServices();
         $this->registerEvents();
+        $this->registerMigration();
     }
 
     public function boot(Router $router, AuthManager $auth): void
@@ -173,6 +191,10 @@ final class KeycloakServiceProvider extends ServiceProvider
                 CheckCommand::class,
                 RefreshSigningKeysCommand::class,
                 ExportUsersCommand::class,
+                MigrateUsersCommand::class,
+                MigrationPreflightCommand::class,
+                LegacyReportCommand::class,
+                ForwardPasswordsCommand::class,
                 EventsReconcileCommand::class,
                 EventsCatchUpCommand::class,
                 EventsStatusCommand::class,
@@ -180,6 +202,14 @@ final class KeycloakServiceProvider extends ServiceProvider
         }
 
         $this->registerEventsRoute($router);
+
+        $app = $this->app;
+        $app->make(Dispatcher::class)->listen(
+            UserPasswordChanged::class,
+            static function (UserPasswordChanged $event) use ($app): void {
+                $app->make(DropLocalPasswordHash::class)($event);
+            },
+        );
     }
 
     private function registerServices(): void
@@ -269,23 +299,88 @@ final class KeycloakServiceProvider extends ServiceProvider
             shared: true,
         );
 
-        // The app's JobLockInterface if it binds one, else a lock on the bridge's store when it has locks
-        // (database, file, redis, memcached, dynamodb, array within one process), else none.
-        $this->app->singleton(JobRunner::class, static function (Application $app): JobRunner {
-            $store = $app->make(KeycloakCache::class)->store()->getStore();
-
-            return $app->make(BridgeServices::class)->jobRunner(
-                $app->bound(JobLockInterface::class)
-                    ? $app->make(JobLockInterface::class)
-                    : ($store instanceof LockProvider ? new LaravelJobLock($store) : null),
+        $this->app->singleton(
+            JobRunner::class,
+            static fn(Application $app): JobRunner => $app->make(BridgeServices::class)->jobRunner(
+                self::jobLock($app),
                 $app->make(JobStatusStoreInterface::class),
-            );
-        });
+            ),
+        );
 
         $this->app->singleton(
             EventsCatchUp::class,
             static fn(Application $app): EventsCatchUp => $app->make(BridgeServices::class)->catchUp(
                 $app->make(CatchUpCursorStoreInterface::class),
+            ),
+        );
+    }
+
+    /**
+     * Moving the app's users into Keycloak and forwarding the passwords it changes (keycloak-cluster TDD-010). The
+     * source, the store and the hashes are the app's if it binds its own.
+     */
+    private function registerMigration(): void
+    {
+        $this->app->bindIf(
+            MigrationUserSourceInterface::class,
+            static fn(): MigrationUserSourceInterface => new EloquentMigrationUserSource(),
+            shared: true,
+        );
+        $this->app->bindIf(
+            LocalPasswordHashesInterface::class,
+            static fn(Application $app): LocalPasswordHashesInterface => new EloquentLocalPasswordHashes(
+                $app->make(UserEntityConfigs::class),
+            ),
+            shared: true,
+        );
+        $this->app->bindIf(
+            PasswordForwardStoreInterface::class,
+            static function (Application $app): PasswordForwardStoreInterface {
+                $settings = $app->make(Settings::class)->migration;
+                $secret = $settings->secret ?? $app->make(Repository::class)->get('app.key');
+                if (!is_string($secret) || strlen($secret) < 16) {
+                    throw new \InvalidArgumentException(
+                        'keycloak.migration.forward.secret, or app.key when it is null, must be at least 16 bytes '
+                        . 'long.',
+                    );
+                }
+
+                return new DatabasePasswordForwardStore(
+                    $app->make(DatabaseManager::class)->connection($settings->connection),
+                    new PasswordSealer($secret),
+                    $settings->table,
+                    $app->make(LoggerInterface::class),
+                );
+            },
+            shared: true,
+        );
+
+        $this->app->singleton(UserMigrator::class, static fn(Application $app): UserMigrator => $app
+            ->make(BridgeServices::class)
+            ->userMigrator(
+                $app->make(MigrationUserSourceInterface::class),
+                self::jobLock($app),
+                $app->make(Settings::class)->migration->lockTtl,
+                $app->make(JobStatusStoreInterface::class),
+            ));
+        $this->app->singleton(
+            PasswordForwarder::class,
+            static fn(Application $app): PasswordForwarder => $app->make(BridgeServices::class)->passwordForwarder(
+                $app->make(PasswordForwardStoreInterface::class),
+            ),
+        );
+        $this->app->singleton(
+            LegacyCredentialReport::class,
+            static fn(Application $app): LegacyCredentialReport => $app
+                ->make(BridgeServices::class)
+                ->legacyCredentialReport($app->make(MigrationUserSourceInterface::class)),
+        );
+        // Every Keycloak password change empties the user's local hash (ADR 0020): every login goes through Keycloak.
+        $this->app->singleton(
+            DropLocalPasswordHash::class,
+            static fn(Application $app): DropLocalPasswordHash => new DropLocalPasswordHash(
+                $app->make(LocalPasswordHashesInterface::class),
+                $app->make(LoggerInterface::class),
             ),
         );
     }
@@ -307,6 +402,21 @@ final class KeycloakServiceProvider extends ServiceProvider
         $path = $config->get('keycloak.events.path', '/keycloak/events');
         $router->post(is_string($path) ? $path : '/keycloak/events', KeycloakEventWebhookController::class)
             ->name('keycloak.events');
+    }
+
+    /**
+     * The app's JobLockInterface if it binds one, else a lock on the bridge's store when it has locks (database,
+     * file, redis, memcached, dynamodb, array within one process), else none.
+     */
+    private static function jobLock(Application $app): ?JobLockInterface
+    {
+        if ($app->bound(JobLockInterface::class)) {
+            return $app->make(JobLockInterface::class);
+        }
+
+        $store = $app->make(KeycloakCache::class)->store()->getStore();
+
+        return $store instanceof LockProvider ? new LaravelJobLock($store) : null;
     }
 
     private static function httpClient(ContainerContract $app, BridgeConfig $config): ClientInterface

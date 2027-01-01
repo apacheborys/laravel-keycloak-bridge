@@ -6,6 +6,7 @@ namespace Apacheborys\LaravelKeycloakBridge;
 
 use Apacheborys\KeycloakBridgeCore\Config\BridgeConfig;
 use Apacheborys\KeycloakBridgeCore\Config\ConfigReader;
+use Apacheborys\LaravelKeycloakBridge\Migration\MigrationSettings;
 use InvalidArgumentException;
 
 /**
@@ -26,7 +27,12 @@ final readonly class Settings
     /**
      * @param ?string $cacheStore the Laravel cache store the bridge caches in; the default store when null
      */
-    public function __construct(public BridgeConfig $config, public string $userMode, public ?string $cacheStore) {}
+    public function __construct(
+        public BridgeConfig $config,
+        public string $userMode,
+        public ?string $cacheStore,
+        public MigrationSettings $migration = new MigrationSettings(),
+    ) {}
 
     /**
      * @param array<mixed> $config the app's config('keycloak')
@@ -41,6 +47,7 @@ final readonly class Settings
             BridgeConfig::fromArray($config, self::CONFIG),
             $reader->oneOf('security.user', [self::USER_TOKEN, self::USER_PROVIDER], self::USER_TOKEN),
             $reader->optionalString('cache_store'),
+            MigrationSettings::fromArray($config, self::CONFIG),
         );
     }
 }

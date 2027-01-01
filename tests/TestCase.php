@@ -45,6 +45,7 @@ abstract class TestCase extends Testbench
         $app->instance(ClientInterface::class, $this->keycloak);
 
         $config = $app->make(Repository::class);
+        $config->set('app.key', 'base64:' . base64_encode(str_repeat('k', 32)));
         $config->set('database.default', 'testing');
         $config->set('cache.default', 'array');
         $config->set('keycloak.base_url', FakeKeycloak::BASE_URL);
@@ -105,8 +106,19 @@ abstract class TestCase extends Testbench
         return User::query()->create([
             'name' => 'Ada Lovelace',
             'email' => 'ada@example.test',
-            'password' => password_hash('secret', PASSWORD_BCRYPT),
+            'password' => self::hash(),
             ...$attributes,
         ]);
+    }
+
+    /**
+     * A bcrypt hash of "secret", made once, at the lowest cost: hashing is slow on purpose.
+     */
+    protected static function hash(): string
+    {
+        /** @var ?string $hash */
+        static $hash = null;
+
+        return $hash ??= password_hash('secret', PASSWORD_BCRYPT, ['cost' => 4]);
     }
 }
