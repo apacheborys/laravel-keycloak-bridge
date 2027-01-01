@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- `keycloak:users:migrate`, `keycloak:migration:preflight` and `keycloak:users:legacy-report` without `--class`
+  failed on a configured class that is not an Eloquent model, such as an in-memory user (keycloak-cluster TASK-096).
+  They now cover the configured models and leave the others out; `--class` with such a class says it is not an
+  Eloquent model. The listener already left them out.
+
 ## [0.4.0] - 2027-01-01
 
 ### Upgrade from 0.3
