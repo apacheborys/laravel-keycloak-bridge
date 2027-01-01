@@ -70,4 +70,17 @@ return [
         // it for ever. Longer than a run; a run that takes longer may overlap the next, which is harmless.
         'lock_ttl' => 900,
     ],
+
+    // Moving the users into Keycloak: keycloak:migration:preflight, keycloak:users:migrate, keycloak:passwords:forward
+    // and keycloak:users:legacy-report (keycloak-cluster TDD-010). See docs/migrating-users.md.
+    // With the events on, every Keycloak password change empties the user's local hash (ADR 0020): every login goes
+    // through Keycloak.
+    'migration' => [
+        'lock_ttl' => 7200, // seconds a migration run holds its lock at most; above the longest run
+        'forward' => [
+            'connection' => null, // null: the default connection
+            'table' => 'keycloak_password_forwards',
+            'secret' => null, // seals each waiting password; null: app.key
+        ],
+    ],
 ];

@@ -5,7 +5,8 @@ and [keycloak-php-client](https://github.com/apacheborys/keycloak-php-client). Y
 truth. The bridge gives you:
 - a `keycloak` guard and middleware that accept Keycloak access tokens on API routes;
 - the user-profile bootstrap: the identifier attribute and its JWT claim in Keycloak;
-- `keycloak:users:export`, which moves users to Keycloak with their bcrypt or argon2 hashes;
+- `keycloak:users:migrate`, which moves users to Keycloak with their bcrypt or argon2 hashes, and the forward of the
+  passwords your app changes until the login moves to Keycloak;
 - Keycloak user events as Laravel events: a signed webhook route, a catch-up from the event store and a
   reconciliation.
 
@@ -117,22 +118,16 @@ answer is `401 token_validation_failed`, not 503.
 ## Moving users to Keycloak
 
 ```bash
-php artisan keycloak:users:export --dry-run
-php artisan keycloak:users:export
+php artisan keycloak:migration:preflight
+php artisan keycloak:users:migrate --dry-run
+php artisan keycloak:users:migrate --report=storage/migration.jsonl
 ```
 
-The command does the following:
-- creates in Keycloak every user that has no `keycloak_id`, together with the password hash;
-- reads the hash with `getAuthPassword()`, so a renamed password column works;
-- saves `keycloak_id` after each user, so a rerun continues where the last run stopped.
-
-Bcrypt, argon2i and argon2id hashes are exported. Any other hash is refused for that user, and the command then
-exits with 1.
-
-Keycloak needs the
-[keycloak-legacy-hash](https://github.com/apacheborys/keycloak-legacy-password-hash-provider-extension) provider on
-every node. Keycloak checks the first login against the exported hash, then re-hashes the password into its own
-algorithm.
+The migration links the users Keycloak already has under their local id and creates the others with their bcrypt or
+argon2 hash; any other hash gets `UPDATE_PASSWORD`. It writes each `keycloak_id` back, retries Keycloak's and the
+database's transient failures, and a re-run resumes. Until the login moves to Keycloak, your app forwards the
+passwords it changes, and a Keycloak password change empties the local hash. The steps, from the pre-flight to the
+removal of the legacy-hash provider, are in [docs/migrating-users.md](docs/migrating-users.md).
 
 ## Keycloak events
 
@@ -184,7 +179,11 @@ Schedule::command('keycloak:events:reconcile')->daily()->onOneServer();
 | `keycloak:bootstrap [--model=]` | Creates or reconciles the identifier attribute and JWT mapper of the models. |
 | `keycloak:check` | Checks the configuration, the client credentials and the mapped attributes of each model's first row. |
 | `keycloak:signing-keys:refresh [--realm=]` | Fetches the signing keys of the allowed realms into the cache. |
-| `keycloak:users:export [--model=] [--chunk=100] [--dry-run]` | Exports users with their hashes. |
+| `keycloak:migration:preflight [--class=] [--batch=100]` | Checks what a migration needs, writing nothing. |
+| `keycloak:users:migrate [--class=] [--batch=100] [--limit=] [--dry-run] [--after=] [--verify] [--report=] [--refuse-without-hash]` | Moves users to Keycloak; exit 1 on a conflict or a failure. |
+| `keycloak:passwords:forward [--limit=100]` | Sends the passwords the app changed; every minute. |
+| `keycloak:users:legacy-report [--class=] [--batch=100] [--list]` | Counts migrated users still on a legacy hash. |
+| `keycloak:users:export [--model=] [--chunk=100] [--dry-run]` | Deprecated: `keycloak:users:migrate --refuse-without-hash`. |
 | `keycloak:events:catch-up [--realm=] [--since=] [--from-start] [--max-pages=]` | Dispatches stored events. |
 | `keycloak:events:reconcile [--realm=] [--since=]` | Reconciles Keycloak users and reports missing ones. |
 | `keycloak:events:status [--job=catch-up] [--realm=] [--max-age=30m]` | Says when the job last succeeded; exit 1 if too long ago. |

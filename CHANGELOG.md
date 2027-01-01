@@ -5,6 +5,30 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-01
+
+### Upgrade from 0.3
+
+- Requires keycloak-bridge-core 0.4 and keycloak-php-client 0.11 (`^0.4`, `^0.11`). The core needs `ext-sodium`.
+- Publish and run the new migration (`vendor:publish --tag=keycloak-migrations`): the `keycloak_password_forwards`
+  table.
+- With the events on, a Keycloak password change now empties the user's local hash (keycloak-cluster ADR 0020):
+  every login goes through Keycloak.
+- `keycloak:users:export` is deprecated; it runs `keycloak:users:migrate --refuse-without-hash` and goes in 0.5.
+
+### Added
+
+- The migration (keycloak-cluster TDD-010, ADR 0019, ADR 0020; TASK-095). See
+  [docs/migrating-users.md](docs/migrating-users.md).
+  - `keycloak:users:migrate`: links, creates or reports each user without a `keycloak_id`, and writes the id back.
+    A hash other than bcrypt or argon2 gets `UPDATE_PASSWORD`. It resumes, retries, and reports.
+  - `keycloak:migration:preflight` and `keycloak:users:legacy-report`.
+  - `PasswordForwarder` in the container, and `keycloak:passwords:forward`: the passwords the app changes reach
+    Keycloak. They wait in the `keycloak_password_forwards` table, sealed with `app.key`, one row per user.
+  - The core's `DropLocalPasswordHash` listens to `UserPasswordChanged` and empties the user's local hash.
+  - `Migration\EloquentMigrationUserSource`, `Migration\EloquentLocalPasswordHashes` and
+    `Migration\DatabasePasswordForwardStore`, each bindable; `keycloak.migration` (`lock_ttl`, `forward.*`).
+
 ## [0.3.0] - 2026-12-30
 
 ### Added
@@ -89,7 +113,8 @@ change, so the signing keys are fetched again once after the upgrade, and the de
 - The cache adapter: `KeycloakCache` wraps a Laravel cache store as the PSR-6 pool of the client and the core.
   `keycloak:check` and `keycloak:signing-keys:refresh` warn when the store is not shared between processes.
 
-[Unreleased]: https://github.com/apacheborys/laravel-keycloak-bridge/compare/0.3.0...HEAD
+[Unreleased]: https://github.com/apacheborys/laravel-keycloak-bridge/compare/0.4.0...HEAD
+[0.4.0]: https://github.com/apacheborys/laravel-keycloak-bridge/compare/0.3.0...0.4.0
 [0.3.0]: https://github.com/apacheborys/laravel-keycloak-bridge/compare/0.2.0...0.3.0
 [0.2.0]: https://github.com/apacheborys/laravel-keycloak-bridge/compare/0.1.1...0.2.0
 [0.1.1]: https://github.com/apacheborys/laravel-keycloak-bridge/compare/0.1.0...0.1.1
