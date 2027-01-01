@@ -268,10 +268,30 @@ final class MigrationTest extends TestCase
 
     public function testRefusesAnEmptyConfiguration(): void
     {
-        $this->app?->make(Repository::class)->set('keycloak.user_entities', []);
+        // No Eloquent model among them.
+        $this->app?->make(Repository::class)->set('keycloak.user_entities', [PlainUser::class => ['realm' => 'users']]);
 
         $this->command('keycloak:users:migrate')
-            ->expectsOutputToContain('keycloak.user_entities configures no model.')
+            ->expectsOutputToContain('keycloak.user_entities configures no Eloquent model.')
+            ->assertExitCode(2);
+    }
+
+    public function testLeavesOutAConfiguredClassThatIsNotAModel(): void
+    {
+        $this->app?->make(Repository::class)->set('keycloak.user_entities', [
+            PlainUser::class => ['realm' => 'users'],
+            User::class => ['realm' => 'users'],
+        ]);
+        self::user();
+
+        $this->command('keycloak:users:migrate', ['--dry-run' => true])
+            ->expectsOutputToContain(User::class . ' (dry run):')
+            ->doesntExpectOutputToContain(PlainUser::class)
+            ->assertExitCode(0);
+        $this->command('keycloak:users:migrate', ['--class' => [PlainUser::class]])
+            ->expectsOutputToContain(
+                PlainUser::class . ' is not an Eloquent model: the migration reads and marks Eloquent models only.',
+            )
             ->assertExitCode(2);
     }
 
