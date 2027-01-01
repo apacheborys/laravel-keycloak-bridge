@@ -34,6 +34,7 @@ This publishes two migrations: the `keycloak_id` column of `users`, and the `key
 - **Each model** in `user_entities` implements `KeycloakUserInterface` (the `InteractsWithKeycloak` trait does most
   of it). It needs a nullable `keycloak_id` column and its hash in the column `getAuthPasswordName()` names
   (`password` for a model that is not `Authenticatable`).
+- **Global scopes apply.** A user a scope hides, such as a soft-deleted one, is not migrated.
 - **One run at a time** needs a cache store with locks: database, file, Redis, Memcached or DynamoDB. Without one,
   the commands warn.
 
